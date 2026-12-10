@@ -1,0 +1,246 @@
+"""Serveur : API d'administration du monde + WebSocket client.
+
+Le serveur ne fait AUCUN rendu graphique : il simule, persiste et diffuse l'état.
+Démarrage :
+    uvicorn mechs.server:app --host 0.0.0.0 --port 8000
+Boucle temps réel automatique (monde vivant hors connexion) :
+    MECHS_AUTOTICK=1 uvicorn mechs.server:app --host 0.0.0.0 --port 8000
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import random
+
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from pydantic import BaseModel, Field
+
+from . import config as cfg, economy, engine, factions, persistence
+from .mecha import Blueprint
+from .world import World, create_world
+
+DEFAULT_SAVE_PATH = os.environ.get("MECHS_SAVE_PATH", "data/world.json")
+
+
+class WorldStore:
+    world: World | None = None
+    sim: engine.Simulation | None = None
+
+    @classmethod
+    def attach(cls, world: World) -> None:
+        cls.world = world
+        cls.sim = engine.Simulation(world)
+
+    @classmethod
+    def require(cls) -> tuple[World, engine.Simulation]:
+        if cls.world is None or cls.sim is None:
+            raise HTTPException(404, "aucun monde chargé : POST /admin/world")
+        return cls.world, cls.sim
+
+
+class CreateWorldBody(BaseModel):
+    seed: int | None = None
+    n_districts: int = Field(default=24, ge=4, le=400)
+    width: float = Field(default=2000.0, gt=0)
+    height: float = Field(default=2000.0, gt=0)
+
+
+class BlueprintBody(BaseModel):
+    id: str
+    name: str
+    grid_w: int = cfg.GRID_W
+    grid_h: int = cfg.GRID_H
+    layout: list[dict]
+    tested: bool = False
+    validated: bool = False
+
+
+class GangBody(BaseModel):
+    name: str
+    traits: list[str] = []
+    budget: float = 5000.0
+    base_district: str | None = None
+
+
+class TerritoryBody(BaseModel):
+    district_id: str
+    owner: str | None
+
+
+class TickBody(BaseModel):
+    dt: float = 1.0
+    count: int = Field(default=1, ge=1, le=10000)
+
+
+class SaveBody(BaseModel):
+    path: str = DEFAULT_SAVE_PATH
+
+
+def world_summary(w: World) -> dict:
+    return {
+        "id": w.id, "seed": w.seed, "time": round(w.time, 2),
+        "tick": w.tick_count, "paused": w.paused,
+        "districts": len(w.districts),
+        "territory": {gid: len(g.territory) for gid, g in w.gangs.items()},
+        "gangs": {gid: {"name": g.name, "traits": g.traits, "budget": round(w.budget_of(gid), 2)}
+                  for gid, g in w.gangs.items()},
+        "mechas": {"total": len([m for m in w.mechas.values() if not m.destroyed]),
+                   "destroyed": len([m for m in w.mechas.values() if m.destroyed])},
+        "wrecks": len(w.wrecks),
+        "auctions": {aid: a.public_view() for aid, a in w.auctions.items() if not a.closed},
+        "recent_events": w.events[-10:],
+    }
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(title="Mechs Server", version="0.1.0")
+
+    # ---------------- monde ----------------
+    @app.post("/admin/world")
+    def create_world_ep(body: CreateWorldBody):
+        seed = body.seed if body.seed is not None else random.SystemRandom().randint(0, 2**31 - 1)
+        w = create_world(seed, n_districts=body.n_districts,
+                         width=body.width, height=body.height)
+        WorldStore.attach(w)
+        w.append_event("world_created", seed=seed)
+        return {"seed": seed, "districts": len(w.districts), "summary": world_summary(w)}
+
+    @app.post("/admin/world/pause")
+    def pause():
+        w, _ = WorldStore.require()
+        w.paused = True
+        return {"paused": True}
+
+    @app.post("/admin/world/resume")
+    def resume():
+        w, _ = WorldStore.require()
+        w.paused = False
+        return {"paused": False}
+
+    @app.post("/admin/tick")
+    def tick(body: TickBody):
+        w, sim = WorldStore.require()
+        for _ in range(body.count):
+            sim.tick(body.dt)
+        return world_summary(w)
+
+    @app.post("/admin/world/save")
+    def save(body: SaveBody):
+        w, _ = WorldStore.require()
+        persistence.save_to_file(w, body.path)
+        return {"saved": body.path}
+
+    @app.post("/admin/world/load")
+    def load(body: SaveBody):
+        w = persistence.load_from_file(body.path)
+        WorldStore.attach(w)
+        return {"loaded": body.path, "summary": world_summary(w)}
+
+    @app.get("/world/state")
+    def state():
+        w, _ = WorldStore.require()
+        return world_summary(w)
+
+    @app.get("/world/map")
+    def map_ep():
+        w, _ = WorldStore.require()
+        return {
+            "seed": w.seed, "width": w.width, "height": w.height,
+            "districts": [d.to_dict() for d in w.districts.values()],
+            "roads": [list(r) for r in w.roads],
+        }
+
+    # ---------------- administration ----------------
+    @app.post("/admin/blueprints")
+    def add_blueprint(body: BlueprintBody):
+        w, _ = WorldStore.require()
+        bp = Blueprint(id=body.id, name=body.name, grid_w=body.grid_w, grid_h=body.grid_h,
+                       layout=body.layout, tested=body.tested, validated=body.validated)
+        bp.validate()
+        w.blueprints[bp.id] = bp
+        return {"blueprint": bp.to_dict()}
+
+    @app.post("/admin/blueprints/{bp_id}/validate")
+    def validate_blueprint(bp_id: str, tested: bool = False):
+        w, _ = WorldStore.require()
+        bp = w.blueprints[bp_id]
+        bp.validated = True
+        bp.tested = tested or bp.tested
+        return bp.to_dict()
+
+    @app.post("/admin/gangs")
+    def add_gang_ep(body: GangBody):
+        w, _ = WorldStore.require()
+        gang = factions.add_gang(w, body.name, body.traits, body.budget, body.base_district)
+        return gang.to_dict()
+
+    @app.post("/admin/gangs/{gang_id}/blueprint/{bp_id}")
+    def assign_bp(gang_id: str, bp_id: str):
+        w, _ = WorldStore.require()
+        factions.assign_blueprint(w, gang_id, bp_id)
+        return {"ok": True}
+
+    @app.post("/admin/territory")
+    def set_territory(body: TerritoryBody):
+        w, _ = WorldStore.require()
+        d = w.districts[body.district_id]
+        if body.owner is not None and body.owner != cfg.PLAYER_ID \
+                and body.owner not in w.gangs:
+            raise HTTPException(404, "gang inconnu")
+        d.owner = body.owner
+        w.append_event("territory_assigned", district=d.id, owner=body.owner)
+        return d.to_dict()
+
+    # ---------------- économie (joueur) ----------------
+    @app.post("/market/buy")
+    def market_buy(def_id: str, qty: int = 1, buyer: str = cfg.PLAYER_ID):
+        w, _ = WorldStore.require()
+        total = w.market.buy(w, buyer, def_id, qty)
+        return {"total": total, "budget": round(w.budget_of(buyer), 2)}
+
+    @app.post("/auctions")
+    def auction_list(seller: str, kind: str, item_ids: list[str], start_price: float,
+                     duration: float = 300.0):
+        w, _ = WorldStore.require()
+        a = economy.list_auction(w, seller, kind, item_ids, start_price, duration)
+        return a.public_view()
+
+    @app.post("/auctions/{aid}/bid")
+    def auction_bid(aid: str, bidder: str, amount: float):
+        w, _ = WorldStore.require()
+        economy.place_bid(w, aid, bidder, amount)
+        return w.auctions[aid].public_view()
+
+    # ---------------- WebSocket ----------------
+    @app.websocket("/ws")
+    async def ws(ws: WebSocket):
+        await ws.accept()
+        try:
+            while True:
+                w = WorldStore.world
+                if w is not None:
+                    await ws.send_text(json.dumps(world_summary(w)))
+                await asyncio.sleep(1.0)
+        except WebSocketDisconnect:
+            return
+
+    # ---------------- boucle temps réel optionnelle ----------------
+    @app.on_event("startup")
+    async def startup():
+        if os.environ.get("MECHS_AUTOTICK") == "1":
+            async def loop():
+                while True:
+                    if WorldStore.sim is not None:
+                        try:
+                            WorldStore.sim.tick(1.0)
+                        except Exception:
+                            pass
+                    await asyncio.sleep(1.0)
+            asyncio.create_task(loop())
+
+    return app
+
+
+app = create_app()
