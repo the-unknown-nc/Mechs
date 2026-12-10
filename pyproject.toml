@@ -11,13 +11,14 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "httpx>=0.27"]
+client = ["pygame-ce>=2.5"]
 
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
-include = ["mechs*"]
+include = ["mechs*", "client*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

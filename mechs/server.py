@@ -14,12 +14,14 @@ import json
 import os
 import random
 import secrets
+import uuid
+from dataclasses import asdict
 
 from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 
 from . import admin, config as cfg, economy, engine, factions, missions, persistence, poi as poi_mod
-from .mecha import Blueprint
+from .mecha import Blueprint, BuildError, InsufficientParts
 from .world import World, create_world
 
 DEFAULT_SAVE_PATH = os.environ.get("MECHS_SAVE_PATH", "data/world.json")
@@ -286,6 +288,101 @@ def create_app() -> FastAPI:
         w, _ = WorldStore.require()
         economy.place_bid(w, aid, bidder, amount)
         return w.auctions[aid].public_view()
+
+    # ---------------- lectures client 2D ----------------
+    @app.get("/catalog")
+    def catalog_ep():
+        from .catalog import all_defs
+        return [asdict(d) for d in all_defs()]
+
+    @app.get("/inventory")
+    def inventory_ep():
+        w, _ = WorldStore.require()
+        from collections import Counter
+        inv = [p for p in w.inventory(cfg.PLAYER_ID) if not p.is_destroyed]
+        counts = Counter(p.def_id for p in inv)
+        return {
+            "budget": round(w.budget_of(cfg.PLAYER_ID), 2),
+            "parts": [{"def_id": k, "count": v,
+                       "hp_fractions": [round(p.hp_fraction, 2) for p in inv
+                                        if p.def_id == k]}
+                      for k, v in sorted(counts.items())],
+        }
+
+    @app.get("/world/mechas")
+    def world_mechas_ep():
+        w, _ = WorldStore.require()
+        from . import catalog as cat_mod
+        out = []
+        for m in w.mechas.values():
+            if m.destroyed:
+                continue
+            out.append({
+                "id": m.id, "name": m.name, "owner": m.owner,
+                "pos": list(m.pos), "district": m.district,
+                "grid_w": m.grid_w, "grid_h": m.grid_h,
+                "neutralized": m.is_neutralized(),
+                "total_hp": round(m.total_hp(), 1), "max_hp": round(m.max_hp(), 1),
+                "parts": [{"def_id": p.def_id, "x": getattr(p, "_x", 0),
+                           "y": getattr(p, "_y", 0), "condition": p.condition,
+                           "category": cat_mod.get(p.def_id).category,
+                           "w": cat_mod.get(p.def_id).w, "h": cat_mod.get(p.def_id).h,
+                           "hp_fraction": round(p.hp_fraction, 2)} for p in m.parts],
+            })
+        return out
+
+    @app.get("/world/wrecks")
+    def world_wrecks_ep():
+        w, _ = WorldStore.require()
+        from . import catalog as cat_mod
+        return [{"id": wk["id"], "name": wk["name"], "pos": wk["pos"],
+                 "district": wk.get("district"), "expires_at": wk["expires_at"],
+                 "parts": [{"def_id": pd["def_id"], "x": pd.get("x", 0), "y": pd.get("y", 0),
+                            "condition": "destroyed" if pd["hp"] <= 0 else "damaged",
+                            "category": cat_mod.get(pd["def_id"]).category,
+                            "w": cat_mod.get(pd["def_id"]).w, "h": cat_mod.get(pd["def_id"]).h}
+                           for pd in wk["parts"]]}
+                for wk in w.wrecks.values()]
+
+    @app.get("/world/effects")
+    def world_effects_ep():
+        w, _ = WorldStore.require()
+        return [{"x": p["x"], "y": p["y"], "tx": None, "ty": None,
+                 "target": p["target"], "def_id": p["def_id"]}
+                for p in w.runtime.get("_projectiles", [])]
+
+    @app.post("/mechas/build", dependencies=[Depends(require_token)])
+    def build_mecha_ep(body: dict):
+        """Le joueur construit un méca : le layout devient un plan, les pièces
+        physiques de son inventaire sont consommées."""
+        w, _ = WorldStore.require()
+        layout = body.get("layout") or []
+        if not layout:
+            raise HTTPException(400, "layout vide")
+        bp = Blueprint(id=body.get("blueprint_id") or f"bp-player-{uuid.uuid4().hex[:8]}",
+                       name=body.get("name") or "Méca du nomade",
+                       grid_w=int(body.get("grid_w", cfg.GRID_W)),
+                       grid_h=int(body.get("grid_h", cfg.GRID_H)),
+                       layout=layout, tested=True, validated=True)
+        try:
+            bp.validate()
+        except BuildError as e:
+            raise HTTPException(400, str(e))
+        w.blueprints[bp.id] = bp
+        try:
+            m = bp.build(w.inventory(cfg.PLAYER_ID), mecha_id=f"m-{uuid.uuid4().hex[:8]}",
+                         name=bp.name, owner=cfg.PLAYER_ID, time=w.time)
+        except InsufficientParts as e:
+            raise HTTPException(400, f"pièces insuffisantes : {e}")
+        district = body.get("district") or (w.focus or {}).get("district")
+        if district and district in w.districts:
+            m.district = district
+            poly = w.districts[district].polygon
+            if poly:
+                m.pos = (poly[0][0], poly[0][1])
+        w.mechas[m.id] = m
+        w.append_event("mecha_built", gang=cfg.PLAYER_ID, mecha=m.id, blueprint=bp.id)
+        return {"mecha": m.id, "blueprint": bp.id, "district": m.district}
 
     # ---------------- POI : exploitation par le joueur ----------------
     @app.post("/poi/harvest", dependencies=[Depends(require_token)])

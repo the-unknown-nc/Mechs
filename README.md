@@ -5,9 +5,28 @@ Le monde vit en permanence sur le serveur : les gangs IA se combattent, conquiè
 quartiers, récupèrent des épaves, construisent des méchas et font évoluer l'économie,
 même quand personne n'est connecté.
 
-**Phase actuelle : moteur + backend uniquement (phases A à F du cahier des charges).
-Aucun client graphique n'a été développé — conformément à la règle d'arrêt avant la
-phase graphique.**
+**Phase actuelle : moteur + backend + première version du client 2D.**
+
+## Client 2D (première version)
+
+Client indépendant (`client/`, pygame-ce) qui affiche l'état du serveur :
+
+- Vue de dessus, caméra libre : zoom du bloc de composant à la carte entière
+  (ancré sur la souris), pan, suivi d'un méca (`F`), sélection au clic
+- Méchas rendus **bloc par bloc** (couleur par catégorie, assombris selon
+  l'état des composants), épaves, missiles en vol, territoires colorés,
+  routes, POI, noms des quartiers
+- **Éditeur de méchas** (`E`) : grille, palette du catalogue, achat de pièces
+  (`B`), construction (`ENTREE`) — les pièces physiques de l'inventaire sont
+  consommées côté serveur
+- HUD : temps monde, zoom, PV/état de la sélection
+
+Détails d'installation et de déploiement : [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
+```bash
+pip install -e ".[client]"
+python -m client.app --server http://IP_SERVEUR:8000 --token "ton-token"
+```
 
 ## Ce qui est implémenté
 
@@ -133,8 +152,9 @@ Documentation technique complète : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
 ```bash
 python -m pytest tests/ -q
-# 87 tests, ~2 s : reproductibilité des seeds, combat, missiles, épaves, économie,
-# conquêtes, missions, administration, POI, renforts, auth, persistance, cohérence LOD, API.
+# 107 tests, ~2 s : reproductibilité des seeds, combat, missiles, épaves, économie,
+# conquêtes, missions, administration, POI, renforts, auth, persistance, cohérence
+# LOD, API, client (caméra, éditeur, polling, rendu headless).
 ```
 
 ## Décisions techniques importantes

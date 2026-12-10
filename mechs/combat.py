@@ -27,7 +27,8 @@ CATEGORY_WEIGHTS = {
 # ---------------------------------------------------------------- Épaves
 def make_wreck(world, mecha: Mecha, time: float, killer: str | None = None) -> dict:
     """L'épave conserve l'état EXACT des composants au moment de la destruction."""
-    parts = [p.to_dict() for p in mecha.parts]
+    parts = [{**p.to_dict(), "x": getattr(p, "_x", 0), "y": getattr(p, "_y", 0)}
+             for p in mecha.parts]
     wreck = {
         "id": new_uid(), "mecha_id": mecha.id, "name": mecha.name, "owner": mecha.owner,
         "parts": parts, "pos": list(mecha.pos), "district": mecha.district,
