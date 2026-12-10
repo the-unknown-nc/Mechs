@@ -1,5 +1,24 @@
 # Installation du serveur — Debian 12 (sans interface graphique)
 
+## 0. Lancement local sur votre ordinateur (Kali / Debian)
+
+Pour faire tourner le serveur chez vous, une seule commande suffit :
+
+```bash
+./start.sh
+```
+
+- Premier lancement : création du venv et installation des dépendances
+  automatiques (si `python3-venv` manque : `sudo apt install -y python3-venv`).
+- Serveur disponible sur <http://127.0.0.1:8000> (test interactif :
+  <http://127.0.0.1:8000/docs>).
+- Base SQLite locale `./data/mechs.db` : rien à installer.
+- Configuration optionnelle : copier `.env.example` vers `.env`.
+- Arrêt : `Ctrl+C`, ou `./stop.sh` si lancé en arrière-plan.
+- Suivre les journaux : `tail -f logs/mechs.log`.
+
+Le reste de ce document concerne le déploiement du serveur dédié Debian 12.
+
 ## 1. Prérequis système
 
 ```bash

@@ -55,10 +55,29 @@ Les graphismes ne commenceront qu'après validation explicite.
 
 ## Démarrage rapide (développement)
 
+### Sur votre ordinateur (Kali, Debian, Ubuntu) — une commande
+
+```bash
+./start.sh
+```
+
+Au premier lancement, le script crée l'environnement virtuel et installe les
+dépendances automatiquement, puis démarre le serveur :
+
+- API : <http://127.0.0.1:8000>
+- Interface de test interactive (Swagger) : <http://127.0.0.1:8000/docs>
+
+Aucune configuration ni installation de base de données n'est nécessaire :
+le serveur utilise SQLite dans `./data/mechs.db`. Pour personnaliser (port,
+seed, gravité…), copiez `.env.example` vers `.env` et éditez-le.
+Les lancements suivants sont immédiats. Arrêt : `Ctrl+C` (ou `./stop.sh`
+si lancé en arrière-plan).
+
+### En environnement de développement
+
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
-python -m mechs.server            # API sur http://localhost:8000
 pytest                            # tests
 ```
 

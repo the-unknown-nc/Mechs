@@ -18,6 +18,7 @@ backups/
 logs/
 *.db
 *.sqlite3
+.server.pid
 
 # Local configuration
 .env

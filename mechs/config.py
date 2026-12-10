@@ -38,8 +38,8 @@ class Settings(BaseSettings):
     material_resistance_multiplier: float = 1.0
     resource_abundance: float = 1.0
 
-    # API
-    api_host: str = "0.0.0.0"
+    # API (127.0.0.1 = accès local uniquement ; 0.0.0.0 sur le serveur dédié)
+    api_host: str = "127.0.0.1"
     api_port: int = 8000
 
     @property
