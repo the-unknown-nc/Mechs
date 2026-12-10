@@ -13,7 +13,7 @@ from __future__ import annotations
 import math
 import random
 
-from . import combat, config as cfg, economy, factions
+from . import combat, config as cfg, economy, factions, missions
 from .combat import UnitState, build_units, battle_over
 from .world import World
 
@@ -64,6 +64,11 @@ class Simulation:
         if w.tick_count % cfg.GANG_AI_INTERVAL == 0:
             for gang in list(w.gangs.values()):
                 factions.gang_tick(w, gang, self._rng(f"gang:{gang.id}"), w.time)
+            missions.generate_missions(w, self._rng("missions"))
+
+        # missions d'exploration (le focus joueur entre dans le quartier)
+        if w.focus is not None:
+            missions.notify_explore(w)
 
     # ------------------------------------------------------------------
     def _near_focus(self) -> list:

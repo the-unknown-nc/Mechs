@@ -38,3 +38,13 @@ REPAIR_COST_PER_HP = 0.5
 
 # Événements
 MAX_EVENTS = 500
+
+# Missiles guidés (trajectoire pas-à-pas en combat détaillé)
+MISSILE_SPEED = 160.0
+MISSILE_INTERCEPT_FACTOR = 0.5  # chance d'interception par tick pour un canon AA
+
+# Missions
+MISSION_MAX_OPEN = 5
+MISSION_BASE_REWARD = 200.0
+MISSION_DANGER_REWARD = 600.0
+MISSION_HUNT_BONUS = 300.0

@@ -14,6 +14,7 @@ import math
 import uuid
 from dataclasses import dataclass, field
 
+from . import catalog as cat
 from . import config as cfg
 from .mecha import Mecha, PartInstance, new_uid
 
@@ -24,25 +25,28 @@ CATEGORY_WEIGHTS = {
 
 
 # ---------------------------------------------------------------- Épaves
-def make_wreck(world, mecha: Mecha, time: float) -> dict:
+def make_wreck(world, mecha: Mecha, time: float, killer: str | None = None) -> dict:
     """L'épave conserve l'état EXACT des composants au moment de la destruction."""
     parts = [p.to_dict() for p in mecha.parts]
     wreck = {
         "id": new_uid(), "mecha_id": mecha.id, "name": mecha.name, "owner": mecha.owner,
         "parts": parts, "pos": list(mecha.pos), "district": mecha.district,
-        "created_at": time, "expires_at": time + cfg.WRECK_TTL,
+        "created_at": time, "expires_at": time + cfg.WRECK_TTL, "killer": killer,
     }
     world.wrecks[wreck["id"]] = wreck
     mecha.destroyed = True
     mecha.parts = []
-    world.append_event("mecha_destroyed", mecha=mecha.id, wreck=wreck["id"], owner=mecha.owner)
+    world.append_event("mecha_destroyed", mecha=mecha.id, wreck=wreck["id"],
+                       owner=mecha.owner, killer=killer)
+    from . import missions
+    missions.notify_kill(world, victim_owner=mecha.owner, killer_owner=killer)
     return wreck
 
 
-def destroy_mecha(world, mecha: Mecha, time: float) -> dict:
+def destroy_mecha(world, mecha: Mecha, time: float, killer: str | None = None) -> dict:
     if mecha.destroyed:
         return {}
-    return make_wreck(world, mecha, time)
+    return make_wreck(world, mecha, time, killer=killer)
 
 
 def salvage_wreck(world, wreck_id: str, mecha_id: str, *, enemies_nearby: bool) -> dict:
@@ -76,6 +80,8 @@ def salvage_wreck(world, wreck_id: str, mecha_id: str, *, enemies_nearby: bool) 
         del world.wrecks[wreck_id]
     if taken:
         world.append_event("salvage", wreck=wreck_id, by=mecha_id, parts=len(taken))
+        from . import missions
+        missions.notify_salvage(world, wreck.get("district"), m.owner)
     return {"ok": True, "taken": len(taken), "capacity_left": round(remaining, 1)}
 
 
@@ -113,17 +119,101 @@ def _pick_target_part(mecha: Mecha, rng) -> PartInstance:
     return rng.choices(mecha.parts, weights=weights, k=1)[0]
 
 
-def _destroyed_check(world, mecha: Mecha, unit: UnitState, time: float) -> bool:
+def _destroyed_check(world, mecha: Mecha, unit: UnitState, time: float,
+                     killer: str | None = None) -> bool:
     if mecha.destroyed:
         return True
     if mecha.max_hp() > 0 and mecha.total_hp() <= cfg.DESTROYED_HP_FRACTION * unit.initial_hp:
-        destroy_mecha(world, mecha, time)
+        destroy_mecha(world, mecha, time, killer=killer)
         return True
     return False
 
 
+# ---------------------------------------------------------------- Missiles guidés
+def _projectiles(world) -> list[dict]:
+    return world.runtime.setdefault("_projectiles", [])
+
+
+def _spawn_projectile(world, weapon: dict, shooter: Mecha, target_id: str, team: str,
+                      time: float) -> None:
+    d = cat.get(weapon["def_id"])
+    _projectiles(world).append({
+        "id": new_uid(), "def_id": weapon["def_id"], "guided": bool(d.stats.get("guided")),
+        "x": shooter.pos[0], "y": shooter.pos[1], "target": target_id,
+        "damage": weapon["damage"], "speed": cfg.MISSILE_SPEED,
+        "shooter": shooter.id, "shooter_owner": shooter.owner, "team": team,
+        "antimissile": bool(d.stats.get("antimissile")),
+    })
+    world.append_event("projectile_launched", by=shooter.id, target=target_id,
+                       weapon=weapon["def_id"])
+
+
+def step_projectiles(world, units: list[UnitState], rng, dt: float, time: float) -> None:
+    """Trajectoire pas-à-pas des missiles guidés + interception anti-missiles."""
+    projectiles = _projectiles(world)
+    unit_by_id = {u.mecha_id: u for u in units}
+    # interception : les canons AA tirent sur les projectiles ennemis à portée
+    for u in units:
+        m = world.mechas[u.mecha_id]
+        if m.destroyed or u.neutralized:
+            continue
+        aa_weapons = [p for p in m.parts
+                      if p.d.category == "weapon" and not p.is_destroyed
+                      and p.d.stats.get("antimissile")]
+        if not aa_weapons:
+            continue
+        for proj in projectiles:
+            if proj["team"] == u.team or proj.get("intercepted") or proj.get("hit"):
+                continue
+            dist = math.hypot(proj["x"] - u.x, proj["y"] - u.y)
+            if dist > aa_weapons[0].d.stats.get("range", 0):
+                continue
+            if rng.random() < aa_weapons[0].d.stats.get("accuracy", 0.5) * cfg.MISSILE_INTERCEPT_FACTOR:
+                proj["intercepted"] = True
+                world.append_event("projectile_intercepted", by=u.mecha_id,
+                                   projectile=proj["id"])
+    surviving = []
+    for proj in projectiles:
+        if proj.get("intercepted"):
+            continue
+        target = world.mechas.get(proj["target"])
+        if target is None or target.destroyed or not target.parts:
+            continue  # cible perdue : le missile se dissipe
+        t_unit = unit_by_id.get(proj["target"])
+        dist = math.hypot(target.pos[0] - proj["x"], target.pos[1] - proj["y"])
+        if dist <= proj["speed"] * dt:
+            proj["hit"] = True
+            part = _pick_target_part(target, rng)
+            part.apply_damage(proj["damage"])
+            shooter = world.mechas.get(proj["shooter"])
+            if shooter is not None and not shooter.destroyed:
+                shooter.history["damage_dealt"] += proj["damage"]
+            target.history["damage_taken"] += proj["damage"]
+            world.append_event("projectile_hit", target=target.id, part=part.def_id)
+            if part.is_destroyed:
+                world.append_event("component_destroyed", mecha=target.id, part=part.def_id)
+            if t_unit is not None:
+                if _destroyed_check(world, target, t_unit, time, killer=proj["shooter_owner"]):
+                    if shooter is not None:
+                        shooter.history["kills"] += 1
+                    continue
+                if target.is_neutralized() and not t_unit.neutralized:
+                    t_unit.neutralized = True
+                    world.append_event("mecha_neutralized", mecha=target.id)
+            continue
+        # guidage : le missile corrige sa trajectoire vers la cible
+        dx, dy = target.pos[0] - proj["x"], target.pos[1] - proj["y"]
+        norm = dist or 1.0
+        step = proj["speed"] * dt
+        proj["x"] = round(proj["x"] + dx / norm * step, 2)
+        proj["y"] = round(proj["y"] + dy / norm * step, 2)
+        surviving.append(proj)
+    world.runtime["_projectiles"] = surviving
+
+
 def detailed_step(world, units: list[UnitState], rng, dt: float, time: float) -> None:
     """Un tick de simulation détaillée : détection, déplacement, tirs, dégâts par composant."""
+    step_projectiles(world, units, rng, dt, time)
     active = [u for u in units if not world.mechas[u.mecha_id].destroyed and not u.neutralized]
     for unit in active:
         mecha = world.mechas[unit.mecha_id]
@@ -184,6 +274,10 @@ def detailed_step(world, units: list[UnitState], rng, dt: float, time: float) ->
             if time < ready_at:
                 continue
             unit.cooldowns[w["part_uid"]] = time + 1.0 / max(w["rate"], 1e-6)
+            if w.get("guided"):
+                # missile guidé : trajectoire pas-à-pas, gérée par step_projectiles
+                _spawn_projectile(world, w, mecha, target.mecha_id, unit.team, time)
+                continue
             hit_chance = w["accuracy"] * (1.0 - 0.25 * dist / max(w["range"], 1.0))
             if rng.random() > hit_chance:
                 continue
@@ -202,7 +296,7 @@ def detailed_step(world, units: list[UnitState], rng, dt: float, time: float) ->
                     world.append_event("shot_estimated", by=t_mecha.id, origin=mecha.id)
             if part.is_destroyed:
                 world.append_event("component_destroyed", mecha=t_mecha.id, part=part.def_id)
-            if _destroyed_check(world, t_mecha, target, time):
+            if _destroyed_check(world, t_mecha, target, time, killer=mecha.owner):
                 mecha.history["kills"] += 1
                 continue
             if t_mecha.is_neutralized() and not target.neutralized:
@@ -300,8 +394,9 @@ def abstract_battle(world, ids_a: list[str], ids_b: list[str], rng, time: float)
             continue
         m.history["battles"] += 1
         m.history["losses"] += 1
+        killer = winners[0] if winners else None
         if rng.random() < 0.45:
-            destroy_mecha(world, m, time)
+            destroy_mecha(world, m, time, killer=killer)
             record["destroyed"].append(mid)
         else:
             _distribute_damage(world, m, 0.35 * m.max_hp(), rng, time)

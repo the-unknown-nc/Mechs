@@ -221,6 +221,8 @@ class World:
     focus: dict | None = None            # position du joueur {x, y, district}
     runtime: dict = field(default_factory=dict)  # état de combat détaillé par méca
     player_reputation: dict = field(default_factory=dict)  # gang_id -> score
+    missions: dict = field(default_factory=dict)  # mission_id -> Mission
+    initial_config: dict | None = None   # snapshot de configuration validée (reset)
 
     def inventory(self, owner: str) -> list[PartInstance]:
         return self.inventories.setdefault(owner, [])
@@ -268,9 +270,10 @@ class World:
             "events": [dict(e) for e in self.events],
             "event_seq": self.event_seq,
             "focus": dict(self.focus) if self.focus else None,
-            "runtime": {k: {"cooldowns": dict(v["cooldowns"]), "detected": list(v["detected"])}
-                        for k, v in self.runtime.items()},
+            "runtime": _runtime_to_dict(self.runtime),
             "player_reputation": dict(self.player_reputation),
+            "missions": {k: v.to_dict() for k, v in self.missions.items()},
+            "initial_config": self.initial_config,
         }
 
     @classmethod
@@ -298,11 +301,36 @@ class World:
         w.events = [dict(e) for e in d.get("events", [])]
         w.event_seq = d.get("event_seq", 0)
         w.focus = dict(d["focus"]) if d.get("focus") else None
-        w.runtime = {k: {"cooldowns": dict(v.get("cooldowns", {})),
-                         "detected": set(v.get("detected", []))}
-                     for k, v in d.get("runtime", {}).items()}
+        w.runtime = _runtime_from_dict(d.get("runtime", {}))
         w.player_reputation = dict(d.get("player_reputation", {}))
+        from .missions import Mission
+        w.missions = {k: Mission.from_dict(v) for k, v in d.get("missions", {}).items()}
+        w.initial_config = d.get("initial_config")
         return w
+
+
+def _runtime_to_dict(runtime: dict) -> dict:
+    out = {}
+    for k, v in runtime.items():
+        if k == "_projectiles":
+            out[k] = [dict(p) for p in v]
+        else:
+            out[k] = {"cooldowns": dict(v.get("cooldowns", {})),
+                      "detected": sorted(v.get("detected", [])),
+                      "waypoint": v.get("waypoint")}
+    return out
+
+
+def _runtime_from_dict(d: dict) -> dict:
+    out = {}
+    for k, v in d.items():
+        if k == "_projectiles":
+            out[k] = [dict(p) for p in v]
+        else:
+            out[k] = {"cooldowns": dict(v.get("cooldowns", {})),
+                      "detected": set(v.get("detected", [])),
+                      "waypoint": v.get("waypoint")}
+    return out
 
 
 def create_world(seed: int, *, world_id: str = "world-1", width: float = 2000.0,
@@ -312,4 +340,5 @@ def create_world(seed: int, *, world_id: str = "world-1", width: float = 2000.0,
               districts=districts, roads=roads)
     w.inventories[cfg.PLAYER_ID] = []
     w.budgets[cfg.PLAYER_ID] = cfg.PLAYER_START_BUDGET
+    w.initial_config = w.to_dict()
     return w

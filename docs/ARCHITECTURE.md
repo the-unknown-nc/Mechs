@@ -36,6 +36,8 @@ Le serveur ne fait **aucun rendu graphique**. Il simule, persiste et diffuse l'�
 | `mechs/combat.py` | Combat détaillé, combat abstrait, épaves, récupération |
 | `mechs/factions.py` | Gangs, traits combinables, décisions, conquêtes, mémoire |
 | `mechs/economy.py` | Marché (indices par catégorie), enchères anonymes avec séquestre |
+| `mechs/missions.py` | Missions joueur (chasse, récupération, exploration), réputation |
+| `mechs/admin.py` | Phase G : regénération sélective, duplication, reset, simulation de test, prévisualisation |
 | `mechs/engine.py` | Boucle de simulation, LOD, événements |
 | `mechs/persistence.py` | Snapshots JSON atomiques, reprise exacte |
 | `mechs/server.py` | API d'administration + WebSocket |
@@ -110,6 +112,44 @@ affiner côté client selon la résolution).
   possible ; enchérisseur précédent remboursé ; vendeur payé (commission 5 %) ;
   `public_view()` anonyme, identités conservées dans le journal interne.
 
+## Missiles guidés et interception
+
+Les armes `guided` ne font pas de dégâts instantanés : elles spawnent un
+projectile (`world.runtime["_projectiles"]`, persisté) qui vole pas à pas
+(`MISSILE_SPEED`, guidage continu vers la cible) et frappe un composant à
+l'impact. Les armes `antimissile` (canons AA) tirent chaque tick sur les
+projectiles ennemis à portée avec une probabilité
+`précision × MISSILE_INTERCEPT_FACTOR`. Un missile dont la cible disparaît se
+dissipe (pas de missile fantôme). Les kills sont attribués (`killer`) :
+le joueur perd en réputation auprès du gang victime et ses missions de chasse
+progressent.
+
+## Missions joueur
+
+- Génération periodique dans les quartiers à POI (max 5 ouvertes) :
+  `hunt` (détruire un méca d'un gang ciblé), `salvage` (récupérer une épave
+  dans le quartier), `explore` (visiter le quartier).
+- Acceptation via API ; complétion par les événements réels du monde
+  (`notify_kill`, `notify_salvage`, `notify_explore`) ; récompense créditée.
+- La réputation joueur (`world.player_reputation`) descend quand le joueur
+  détruit des mécas d'un gang ; en dessous de −2, ce gang le considère hostile.
+
+## Administration du monde (phase G)
+
+- **Regénération sélective** (`admin.regenerate`) : `terrain`, `resources`,
+  `pois`, `districts` (carte complète, gangs replacés), `gangs`, `territories`,
+  `bases` — chaque aspect est seedé indépendamment.
+- **Config validée / reset** : `commit_config` gèle un snapshot
+  (`world.initial_config`, persisté) ; `reset_world` restaure exactement cette
+  configuration sans supprimer les fichiers, et reste répétable.
+- **Duplication** : `duplicate(world, id)` produit une copie indépendante
+  (utilisée pour la simulation de test et le multi-mondes côté serveur).
+- **Simulation de test** : `test_simulation` fait vivre une copie N jours
+  (dt accéléré) et renvoie un rapport (batailles, conquêtes, budgets, événements)
+  sans toucher au vrai monde.
+- **Prévisualisation** : `preview` renvoie quartiers, propriétaires, couleurs,
+  gangs, routes et zones disputées — prêt pour un rendu côté client.
+
 ## Persistance
 
 - Chaque entité implémente `to_dict()/from_dict()` ; `World.to_dict()` couvre
@@ -141,10 +181,8 @@ affiner côté client selon la résolution).
 
 ## Limites connues (assumées, phase moteur)
 
-- Les missiles n'ont pas encore de trajectoire guidée pas-à-pas en combat
-  détaillé (traités comme tirs à probabilité) — prévu en phase D+.
 - Le passage détaillé du déplacement en zone focus utilise le pas simple du
   combat ; la navigation par routes n'est pas encore branchée sur le LOD détaillé.
-- L'éditeur administrateur graphique (carte interactive) appartient à la phase G
-  (interfaces) ; les endpoints d'administration existent déjà.
+- Les missions sont à cible unique (`required = 1`) ; les chaînes de missions
+  et les missions de gangs restent à ajouter.
 - Pas de chiffrement/authentification encore : à ajouter avec le client.

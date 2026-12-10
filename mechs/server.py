@@ -17,7 +17,7 @@ import random
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 
-from . import config as cfg, economy, engine, factions, persistence
+from . import admin, config as cfg, economy, engine, factions, missions, persistence
 from .mecha import Blueprint
 from .world import World, create_world
 
@@ -25,13 +25,21 @@ DEFAULT_SAVE_PATH = os.environ.get("MECHS_SAVE_PATH", "data/world.json")
 
 
 class WorldStore:
+    worlds: dict = {}
     world: World | None = None
     sim: engine.Simulation | None = None
 
     @classmethod
     def attach(cls, world: World) -> None:
+        cls.worlds[world.id] = world
         cls.world = world
         cls.sim = engine.Simulation(world)
+
+    @classmethod
+    def switch(cls, world_id: str) -> None:
+        if world_id not in cls.worlds:
+            raise HTTPException(404, "monde inconnu")
+        cls.attach(cls.worlds[world_id])
 
     @classmethod
     def require(cls) -> tuple[World, engine.Simulation]:
@@ -138,6 +146,62 @@ def create_app() -> FastAPI:
         WorldStore.attach(w)
         return {"loaded": body.path, "summary": world_summary(w)}
 
+    @app.get("/admin/worlds")
+    def list_worlds():
+        return {"worlds": sorted(WorldStore.worlds), "active": WorldStore.world.id
+                if WorldStore.world else None}
+
+    @app.post("/admin/world/switch")
+    def switch_world(body: dict):
+        WorldStore.switch(body.get("world_id", ""))
+        return {"active": WorldStore.world.id}
+
+    @app.post("/admin/world/duplicate")
+    def duplicate_world(body: dict):
+        w, _ = WorldStore.require()
+        new_id = body.get("world_id") or f"{w.id}-copy"
+        if new_id in WorldStore.worlds:
+            raise HTTPException(409, "un monde porte déjà ce nom")
+        copy = admin.duplicate(w, new_id)
+        WorldStore.worlds[new_id] = copy
+        return {"duplicated": new_id, "worlds": sorted(WorldStore.worlds)}
+
+    @app.post("/admin/world/regenerate")
+    def regenerate_world(body: dict):
+        w, _ = WorldStore.require()
+        try:
+            admin.regenerate(w, body.get("what", ""), body.get("seed"))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"what": body.get("what"), "summary": world_summary(w)}
+
+    @app.post("/admin/world/commit-config")
+    def commit_config_ep():
+        w, _ = WorldStore.require()
+        admin.commit_config(w)
+        return {"committed": True}
+
+    @app.post("/admin/world/reset")
+    def reset_world_ep():
+        w, _ = WorldStore.require()
+        try:
+            restored = admin.reset_world(w)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        WorldStore.attach(restored)
+        return {"reset": True, "summary": world_summary(restored)}
+
+    @app.post("/admin/simulate-test")
+    def simulate_test(body: dict):
+        w, _ = WorldStore.require()
+        return admin.test_simulation(w, days=float(body.get("days", 2.0)),
+                                     dt=float(body.get("dt", 60.0)))
+
+    @app.get("/admin/preview")
+    def preview_world():
+        w, _ = WorldStore.require()
+        return admin.preview(w)
+
     @app.get("/world/state")
     def state():
         w, _ = WorldStore.require()
@@ -212,6 +276,21 @@ def create_app() -> FastAPI:
         w, _ = WorldStore.require()
         economy.place_bid(w, aid, bidder, amount)
         return w.auctions[aid].public_view()
+
+    # ---------------- missions (joueur) ----------------
+    @app.get("/missions")
+    def list_missions(status: str = "open"):
+        w, _ = WorldStore.require()
+        return [m.to_dict() for m in w.missions.values() if m.status == status]
+
+    @app.post("/missions/{mission_id}/accept")
+    def accept_mission_ep(mission_id: str, who: str = cfg.PLAYER_ID):
+        w, _ = WorldStore.require()
+        try:
+            m = missions.accept_mission(w, mission_id, who)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return m.to_dict()
 
     # ---------------- WebSocket ----------------
     @app.websocket("/ws")

@@ -19,6 +19,7 @@ phase graphique.**
 | États de composants (intact → détruit) avec efficacité dégradée | ✅ testé |
 | Génération de carte seedée, quartiers polygonaux (Voronoi), routes, connexité | ✅ testé |
 | Combat détaillé : détection, déplacement, tirs, dégâts par composant, neutralisation | ✅ testé |
+| Missiles guidés pas-à-pas + interception anti-missiles (canons AA) | ✅ testé |
 | Combat abstrait (zones éloignées), résultat définitif jamais re-tiré | ✅ testé |
 | Épaves : TTL exact de 60 s, état exact des pièces, capacité de transport | ✅ testé |
 | Récupération jamais prioritaire sur le combat | ✅ testé |
@@ -28,6 +29,10 @@ phase graphique.**
 | Persistance : snapshots JSON atomiques, reprise exacte après redémarrage | ✅ testé |
 | LOD : simulation détaillée près du joueur, abstraite ailleurs, états préservés | ✅ testé |
 | API d'administration + WebSocket client | ✅ testé |
+| Phase G : regénération sélective (terrain, POI, ressources, quartiers, gangs, territoires, bases) | ✅ testé |
+| Phase G : duplication de mondes, reset contrôlé (config validée), simulation de test sur copie | ✅ testé |
+| Phase G : prévisualisation (territoires colorés, zones disputées) | ✅ testé |
+| Missions joueur (chasse, récupération, exploration) + réputation | ✅ testé |
 
 ## Installation
 
@@ -85,6 +90,28 @@ curl -X POST localhost:8000/admin/world/save   -d '{"path": "data/world.json"}' 
 curl -X POST localhost:8000/admin/world/load   -d '{"path": "data/world.json"}' -H 'Content-Type: application/json'
 curl -X POST localhost:8000/admin/world/pause
 curl -X POST localhost:8000/admin/world/resume
+
+# Regénérer uniquement un aspect (terrain | resources | pois | districts | gangs | territories | bases)
+curl -X POST localhost:8000/admin/world/regenerate -H 'Content-Type: application/json' \
+     -d '{"what": "gangs", "seed": 7}'
+
+# Valider la configuration, puis réinitialiser dessus plus tard
+curl -X POST localhost:8000/admin/world/commit-config
+curl -X POST localhost:8000/admin/world/reset
+
+# Dupliquer le monde et basculer dessus
+curl -X POST localhost:8000/admin/world/duplicate -H 'Content-Type: application/json' -d '{"world_id": "world-2"}'
+curl -X POST localhost:8000/admin/world/switch    -H 'Content-Type: application/json' -d '{"world_id": "world-2"}'
+
+# Simuler 2 jours sur une copie (le vrai monde n'est pas modifié)
+curl -X POST localhost:8000/admin/simulate-test -H 'Content-Type: application/json' -d '{"days": 2}'
+
+# Prévisualisation (territoires colorés, zones disputées)
+curl localhost:8000/admin/preview
+
+# Missions joueur
+curl localhost:8000/missions
+curl -X POST localhost:8000/missions/<id>/accept
 ```
 
 Documentation technique complète : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -93,8 +120,8 @@ Documentation technique complète : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
 ```bash
 python -m pytest tests/ -q
-# 50 tests, ~1 s : reproductibilité des seeds, combat, épaves, économie,
-# conquêtes, persistance, cohérence LOD, API.
+# 78 tests, ~1 s : reproductibilité des seeds, combat, missiles, épaves, économie,
+# conquêtes, missions, administration, persistance, cohérence LOD, API.
 ```
 
 ## Décisions techniques importantes
