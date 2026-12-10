@@ -1,57 +1,54 @@
-"""Tests : génération de monde seedée, quartiers polygonaux, connexité."""
+"""Reproductibilité de la génération : même seed => mêmes données, partout."""
 
-from mechs.world import generate_districts, _point_in_poly
+from __future__ import annotations
 
-
-def test_same_seed_same_map():
-    d1, r1 = generate_districts(seed=1234, n_districts=12)
-    d2, r2 = generate_districts(seed=1234, n_districts=12)
-    assert sorted(d1) == sorted(d2)
-    for k in d1:
-        assert d1[k].name == d2[k].name
-        assert d1[k].terrain == d2[k].terrain
-        assert d1[k].polygon == d2[k].polygon
-        assert sorted(d1[k].neighbors) == sorted(d2[k].neighbors)
-        assert d1[k].resources == d2[k].resources
-    assert r1 == r2
+from mechs.world.districts import generate_districts
+from mechs.world.terrain import TerrainGenerator, encode_terrain
+from mechs.world.seed import stable_seed
 
 
-def test_different_seed_different_map():
-    d1, _ = generate_districts(seed=1, n_districts=12)
-    d2, _ = generate_districts(seed=2, n_districts=12)
-    names1 = sorted(d.name for d in d1.values())
-    names2 = sorted(d.name for d in d2.values())
-    assert names1 != names2
+def test_stable_seed_is_deterministic():
+    assert stable_seed("abc", 1, 2.5) == stable_seed("abc", 1, 2.5)
+    assert stable_seed("abc", 1) != stable_seed("abc", 2)
 
 
-def test_districts_have_polygon_and_neighbors():
-    d, roads = generate_districts(seed=7, n_districts=12)
-    assert len(d) == 12
-    for district in d.values():
+def test_terrain_deterministic_across_generators():
+    gen_a = TerrainGenerator("seed-commune", 256)
+    gen_b = TerrainGenerator("seed-commune", 256)
+    chunk_a = encode_terrain(gen_a.generate_chunk(3, -7))
+    chunk_b = encode_terrain(gen_b.generate_chunk(3, -7))
+    assert chunk_a == chunk_b
+    assert len(chunk_a) == 64 * 64
+
+
+def test_terrain_differs_between_seeds():
+    gen_a = TerrainGenerator("seed-a", 256)
+    gen_b = TerrainGenerator("seed-b", 256)
+    assert encode_terrain(gen_a.generate_chunk(0, 0)) != encode_terrain(gen_b.generate_chunk(0, 0))
+
+
+def test_terrain_contains_several_biomes():
+    gen = TerrainGenerator("seed-biomes", 256)
+    grid = gen.generate_chunk(0, 0)
+    flat = {t for row in grid for t in row}
+    assert len(flat) >= 2
+
+
+def test_districts_deterministic_and_irregular():
+    d1 = generate_districts("seed-commune")
+    d2 = generate_districts("seed-commune")
+    assert [d.name for d in d1] == [d.name for d in d2]
+    assert len(d1) >= 12
+    for district in d1:
         assert len(district.polygon) >= 3
-        assert district.terrain in ("desert", "plains", "mountains", "rocky",
-                                    "ruins", "industrial", "military", "commercial")
-        assert "scrap" in district.resources
-        assert len(district.neighbors) >= 1
-    # connexité : parcours depuis un quartier atteint tout le monde
-    start = next(iter(d))
-    seen = {start}
-    stack = [start]
-    while stack:
-        cur = stack.pop()
-        for n in d[cur].neighbors:
-            if n not in seen:
-                seen.add(n)
-                stack.append(n)
-    assert len(seen) == len(d)
-    # routes = arêtes symétriques
-    for a, b in roads:
-        assert b in d[a].neighbors and a in d[b].neighbors
+        assert district.area > 0
+        assert district.district_type
+    areas = [round(d.area) for d in d1]
+    assert len(set(areas)) > 1, "Les quartiers doivent être de formes/tailles variées"
 
 
-def test_polygons_partition_space():
-    d, _ = generate_districts(seed=99, n_districts=9, width=900.0, height=900.0)
-    for district in d.values():
-        cx = sum(p[0] for p in district.polygon) / len(district.polygon)
-        cy = sum(p[1] for p in district.polygon) / len(district.polygon)
-        assert 0 <= cx <= 900 and 0 <= cy <= 900
+def test_district_types_include_no_economy_features():
+    types = {d.district_type for d in generate_districts("seed-commune")}
+    allowed = {"residential", "industrial", "commercial_decor", "military_abandoned", "wasteland", "recovery_zone"}
+    assert types <= allowed
+    assert all("market" not in t and "shop" not in t for t in types)
