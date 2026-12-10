@@ -13,7 +13,7 @@ from __future__ import annotations
 import math
 import random
 
-from . import combat, config as cfg, economy, factions, missions
+from . import combat, config as cfg, economy, factions, missions, poi
 from .combat import UnitState, build_units, battle_over
 from .world import World
 
@@ -49,6 +49,10 @@ class Simulation:
         # marché
         if w.tick_count % cfg.MARKET_DRIFT_INTERVAL == 0:
             w.market.tick()
+
+        # reconstitution lente des points de récupération
+        if w.tick_count % cfg.POI_REGEN_INTERVAL == 0:
+            poi.regen_tick(w)
 
         # simulation détaillée autour du joueur
         if w.focus is not None:

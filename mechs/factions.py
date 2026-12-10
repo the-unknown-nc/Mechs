@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 
 from . import config as cfg
 from . import economy
+from . import poi as poi_mod
 from .combat import abstract_battle, combat_power, salvage_wreck
 from .mecha import Mecha, Blueprint, new_uid
 
@@ -118,15 +119,53 @@ def _hostile_to(world, gang: Gang, other_owner: str) -> bool:
     return rel != "peace"
 
 
-def gang_tick(world, gang: Gang, rng, time: float) -> None:
-    """Une décision complète de gang : revenus, réparations, récupération,
-    construction, expansion, commerce. Les traits influencent chaque choix."""
+def _request_reinforcements(world, gang: Gang, rng, time: float) -> int:
+    """Un quartier menacé (ennemis hostiles présents) appelle des renforts :
+    les mécas disponibles ailleurs rejoignent le secteur menacé."""
+    threatened = [d for d in world.districts_of(gang.id)
+                  if any(m.owner != gang.id and _hostile_to(world, gang, m.owner)
+                         for m in world.mechas_in(d.id))]
+    if not threatened:
+        return 0
     mods = gang.mods()
+    max_send = cfg.REINFORCE_MAX_DEFENSIVE if mods.get("garrison") else cfg.REINFORCE_MAX_DEFAULT
+    threatened_ids = {d.id for d in threatened}
+    reserves = [m for m in world.mechas.values()
+                if m.owner == gang.id and not m.destroyed
+                and m.district is not None and m.district not in threatened_ids]
+    sent = 0
+    for d in threatened:
+        for m in reserves:
+            if sent >= max_send:
+                return sent
+            m.district = d.id
+            if d.polygon:
+                m.pos = (d.polygon[0][0], d.polygon[0][1])
+            gang.note(time, f"renforts vers {d.name}")
+            world.append_event("reinforcements_sent", gang=gang.id, to=d.id, mecha=m.id)
+            sent += 1
+    return sent
+
+
+def gang_tick(world, gang: Gang, rng, time: float) -> None:
+    """Une décision complète de gang : renforts, revenus, réparations,
+    exploitation des POI, récupération, construction, expansion, commerce.
+    Les traits influencent chaque choix."""
+    mods = gang.mods()
+
+    # 0. renforts vers les quartiers menacés
+    _request_reinforcements(world, gang, rng, time)
+
     # 1. revenus du territoire
     income = cfg.GANG_BASE_INCOME
     for d in world.districts_of(gang.id):
         income += d.resources.get("scrap", 0) * cfg.GANG_SCRAP_INCOME
     world.earn(gang.id, income)
+
+    # 1bis. exploitation des points de récupération du territoire
+    for d in world.districts_of(gang.id):
+        for p in d.pois:
+            poi_mod.harvest(world, d, p, gang.id, rng)
 
     # 2. réparations
     discount = mods.get("repair_discount", 1.0)
@@ -198,7 +237,8 @@ def gang_tick(world, gang: Gang, rng, time: float) -> None:
                     if nd.owner is not None and not _hostile_to(world, gang, nd.owner):
                         continue
                     targets.append(nd)
-            targets.sort(key=lambda d: (0 if d.owner in preferred else 1, d.danger))
+            targets.sort(key=lambda d: (0 if d.owner in preferred else 1,
+                                        -poi_mod.loot_value(d), d.danger))
             for nd in targets:
                 force = attackers[:max(len(attackers) - keep_home, 1)]
                 defenders = [m for m in world.mechas_in(nd.id)
@@ -241,6 +281,8 @@ def gang_tick(world, gang: Gang, rng, time: float) -> None:
 def _conquer(world, gang: Gang, district, time: float, *, contested: bool) -> None:
     old = district.owner
     district.owner = gang.id
+    if old and old in world.gangs and district.id in world.gangs[old].territory:
+        world.gangs[old].territory.remove(district.id)
     if district.id not in gang.territory:
         gang.territory.append(district.id)
     gang.note(time, f"conquiert {district.name}" + (f" (pris à {old})" if old else ""))

@@ -37,6 +37,7 @@ Le serveur ne fait **aucun rendu graphique**. Il simule, persiste et diffuse l'�
 | `mechs/factions.py` | Gangs, traits combinables, décisions, conquêtes, mémoire |
 | `mechs/economy.py` | Marché (indices par catégorie), enchères anonymes avec séquestre |
 | `mechs/missions.py` | Missions joueur (chasse, récupération, exploration), réputation |
+| `mechs/poi.py` | Points de récupération : exploitation, épuisement, reconstitution |
 | `mechs/admin.py` | Phase G : regénération sélective, duplication, reset, simulation de test, prévisualisation |
 | `mechs/engine.py` | Boucle de simulation, LOD, événements |
 | `mechs/persistence.py` | Snapshots JSON atomiques, reprise exacte |
@@ -160,9 +161,10 @@ progressent.
 - Reprise : `load_from_file` reconstruit un `World` identique (testé par
   comparaison d'empreinte d'état) et la simulation repart exactement où elle
   s'était arrêtée.
-- **PostgreSQL (à venir)** : la couche `persistence.py` est le point de branchement ;
-  les mêmes `to_dict()/from_dict()` alimenteront des tables par entité
-  (districts, mechas, parts, gangs, auctions, events) avec transactions.
+- **Pas de PostgreSQL, assumé** : l'état complet tient en quelques Mo de JSON
+  (mesuré : 34 Mo RSS avec 200 mécas / 10 gangs / 60 quartiers). Les snapshots
+  atomiques couvrent le besoin ; une base ajouterait de la RAM consommée en
+  continu sur un serveur à 4 Go pour aucun bénéfice à cette échelle.
 
 ## Déterminisme et reproductibilité
 
@@ -178,6 +180,49 @@ progressent.
 - Journal d'événements borné (500 entrées, séquence monotone).
 - Snapshots atomiques à la demande (endpoint `/admin/world/save`) ; un
   scheduler périodique peut être ajouté sans toucher au moteur.
+
+## Renforts (spec §9)
+
+À chaque décision de gang, les quartiers menacés (ennemis hostiles présents)
+déclenchent un appel de renforts : jusqu'à `REINFORCE_MAX_DEFAULT` mécas (3 pour
+un gang `defensive`) quittent les secteurs calmes et rejoignent le quartier
+menacé. Événement `reinforcements_sent` journalisé ; un gang défensif garde
+toujours une garnison à la base.
+
+## Points de récupération (spec §14)
+
+- Chaque POI possède un stock réel `{scrap, components}` et une capacité
+  d'origine (mémorisée au premier contact, persistée).
+- **Exploitation** (`poi.harvest`) : prélèvement limité par cycle — la
+  ferraille est convertie en crédits, les composants deviennent de vraies
+  pièces dans l'inventaire du propriétaire (gang via `gang_tick`, joueur via
+  `POST /poi/harvest` avec un méca sur place).
+- **Épuisement** : stock vide → `depleted = true`.
+- **Reconstitution** : tous les `POI_REGEN_INTERVAL` ticks, les stocks
+  remontent vers leur capacité (`poi.regen_tick`) et le POI se réactive.
+- Les cibles d'expansion des gangs sont priorisées par richesse en POI
+  (`loot_value`) : conquérir un quartier sert à quelque chose.
+
+## Authentification
+
+Si `MECHS_ADMIN_TOKEN` est défini, toute route d'administration ou d'écriture
+exige l'en-tête `X-Admin-Token` (comparaison à temps constant). Les lectures
+d'état (`/world/state`, `/world/map`, `GET /missions`, `/ws`) restent ouvertes
+pour le client. Sans variable définie (dev), l'API est ouverte.
+
+## Test de charge
+
+`benchmarks/load_test.py` — 60 quartiers, 10 gangs, 200 mécas, 7 200 ticks
+(2 h de temps monde) :
+
+```
+simulation      : 2.95 s (2438 ticks/s, 0.4 ms/tick)
+mémoire max RSS : 34 Mo
+batailles       : 29 ; mécas détruits : 489
+```
+
+Marge confortable pour un serveur 4 Go : le LOD abstrait et les intervalles
+d'événements tiennent largement la charge à cette échelle.
 
 ## Limites connues (assumées, phase moteur)
 

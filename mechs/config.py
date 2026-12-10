@@ -48,3 +48,15 @@ MISSION_MAX_OPEN = 5
 MISSION_BASE_REWARD = 200.0
 MISSION_DANGER_REWARD = 600.0
 MISSION_HUNT_BONUS = 300.0
+
+# Points de récupération (POI)
+POI_REGEN_INTERVAL = 600   # ticks entre deux reconstitutions des stocks
+POI_REGEN_SCRAP = 3        # ferraille reconstituée par cycle
+POI_REGEN_COMPONENTS = 1   # composants reconstitués par cycle
+POI_HARVEST_SCRAP = 10     # ferraille max prélevée par exploitation
+POI_HARVEST_COMPONENTS = 1 # composants max prélevés par exploitation
+SCRAP_CREDIT_VALUE = 3.0   # crédits par unité de ferraille
+
+# Renforts
+REINFORCE_MAX_DEFAULT = 2  # mécas envoyés par décision de renfort
+REINFORCE_MAX_DEFENSIVE = 3

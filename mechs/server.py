@@ -13,15 +13,25 @@ import asyncio
 import json
 import os
 import random
+import secrets
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 
-from . import admin, config as cfg, economy, engine, factions, missions, persistence
+from . import admin, config as cfg, economy, engine, factions, missions, persistence, poi as poi_mod
 from .mecha import Blueprint
 from .world import World, create_world
 
 DEFAULT_SAVE_PATH = os.environ.get("MECHS_SAVE_PATH", "data/world.json")
+
+
+def require_token(x_admin_token: str | None = Header(default=None)) -> None:
+    """Authentification : si MECHS_ADMIN_TOKEN est défini, toutes les actions
+    d'administration et d'écriture exigent l'en-tête X-Admin-Token.
+    Les lectures d'état (état, carte, missions) restent ouvertes pour le client."""
+    token = os.environ.get("MECHS_ADMIN_TOKEN")
+    if token and not secrets.compare_digest(token, x_admin_token or ""):
+        raise HTTPException(401, "token administrateur requis (en-tête X-Admin-Token)")
 
 
 class WorldStore:
@@ -106,7 +116,7 @@ def create_app() -> FastAPI:
     app = FastAPI(title="Mechs Server", version="0.1.0")
 
     # ---------------- monde ----------------
-    @app.post("/admin/world")
+    @app.post("/admin/world", dependencies=[Depends(require_token)])
     def create_world_ep(body: CreateWorldBody):
         seed = body.seed if body.seed is not None else random.SystemRandom().randint(0, 2**31 - 1)
         w = create_world(seed, n_districts=body.n_districts,
@@ -115,32 +125,32 @@ def create_app() -> FastAPI:
         w.append_event("world_created", seed=seed)
         return {"seed": seed, "districts": len(w.districts), "summary": world_summary(w)}
 
-    @app.post("/admin/world/pause")
+    @app.post("/admin/world/pause", dependencies=[Depends(require_token)])
     def pause():
         w, _ = WorldStore.require()
         w.paused = True
         return {"paused": True}
 
-    @app.post("/admin/world/resume")
+    @app.post("/admin/world/resume", dependencies=[Depends(require_token)])
     def resume():
         w, _ = WorldStore.require()
         w.paused = False
         return {"paused": False}
 
-    @app.post("/admin/tick")
+    @app.post("/admin/tick", dependencies=[Depends(require_token)])
     def tick(body: TickBody):
         w, sim = WorldStore.require()
         for _ in range(body.count):
             sim.tick(body.dt)
         return world_summary(w)
 
-    @app.post("/admin/world/save")
+    @app.post("/admin/world/save", dependencies=[Depends(require_token)])
     def save(body: SaveBody):
         w, _ = WorldStore.require()
         persistence.save_to_file(w, body.path)
         return {"saved": body.path}
 
-    @app.post("/admin/world/load")
+    @app.post("/admin/world/load", dependencies=[Depends(require_token)])
     def load(body: SaveBody):
         w = persistence.load_from_file(body.path)
         WorldStore.attach(w)
@@ -151,12 +161,12 @@ def create_app() -> FastAPI:
         return {"worlds": sorted(WorldStore.worlds), "active": WorldStore.world.id
                 if WorldStore.world else None}
 
-    @app.post("/admin/world/switch")
+    @app.post("/admin/world/switch", dependencies=[Depends(require_token)])
     def switch_world(body: dict):
         WorldStore.switch(body.get("world_id", ""))
         return {"active": WorldStore.world.id}
 
-    @app.post("/admin/world/duplicate")
+    @app.post("/admin/world/duplicate", dependencies=[Depends(require_token)])
     def duplicate_world(body: dict):
         w, _ = WorldStore.require()
         new_id = body.get("world_id") or f"{w.id}-copy"
@@ -166,7 +176,7 @@ def create_app() -> FastAPI:
         WorldStore.worlds[new_id] = copy
         return {"duplicated": new_id, "worlds": sorted(WorldStore.worlds)}
 
-    @app.post("/admin/world/regenerate")
+    @app.post("/admin/world/regenerate", dependencies=[Depends(require_token)])
     def regenerate_world(body: dict):
         w, _ = WorldStore.require()
         try:
@@ -175,13 +185,13 @@ def create_app() -> FastAPI:
             raise HTTPException(400, str(e))
         return {"what": body.get("what"), "summary": world_summary(w)}
 
-    @app.post("/admin/world/commit-config")
+    @app.post("/admin/world/commit-config", dependencies=[Depends(require_token)])
     def commit_config_ep():
         w, _ = WorldStore.require()
         admin.commit_config(w)
         return {"committed": True}
 
-    @app.post("/admin/world/reset")
+    @app.post("/admin/world/reset", dependencies=[Depends(require_token)])
     def reset_world_ep():
         w, _ = WorldStore.require()
         try:
@@ -191,13 +201,13 @@ def create_app() -> FastAPI:
         WorldStore.attach(restored)
         return {"reset": True, "summary": world_summary(restored)}
 
-    @app.post("/admin/simulate-test")
+    @app.post("/admin/simulate-test", dependencies=[Depends(require_token)])
     def simulate_test(body: dict):
         w, _ = WorldStore.require()
         return admin.test_simulation(w, days=float(body.get("days", 2.0)),
                                      dt=float(body.get("dt", 60.0)))
 
-    @app.get("/admin/preview")
+    @app.get("/admin/preview", dependencies=[Depends(require_token)])
     def preview_world():
         w, _ = WorldStore.require()
         return admin.preview(w)
@@ -217,7 +227,7 @@ def create_app() -> FastAPI:
         }
 
     # ---------------- administration ----------------
-    @app.post("/admin/blueprints")
+    @app.post("/admin/blueprints", dependencies=[Depends(require_token)])
     def add_blueprint(body: BlueprintBody):
         w, _ = WorldStore.require()
         bp = Blueprint(id=body.id, name=body.name, grid_w=body.grid_w, grid_h=body.grid_h,
@@ -226,7 +236,7 @@ def create_app() -> FastAPI:
         w.blueprints[bp.id] = bp
         return {"blueprint": bp.to_dict()}
 
-    @app.post("/admin/blueprints/{bp_id}/validate")
+    @app.post("/admin/blueprints/{bp_id}/validate", dependencies=[Depends(require_token)])
     def validate_blueprint(bp_id: str, tested: bool = False):
         w, _ = WorldStore.require()
         bp = w.blueprints[bp_id]
@@ -234,19 +244,19 @@ def create_app() -> FastAPI:
         bp.tested = tested or bp.tested
         return bp.to_dict()
 
-    @app.post("/admin/gangs")
+    @app.post("/admin/gangs", dependencies=[Depends(require_token)])
     def add_gang_ep(body: GangBody):
         w, _ = WorldStore.require()
         gang = factions.add_gang(w, body.name, body.traits, body.budget, body.base_district)
         return gang.to_dict()
 
-    @app.post("/admin/gangs/{gang_id}/blueprint/{bp_id}")
+    @app.post("/admin/gangs/{gang_id}/blueprint/{bp_id}", dependencies=[Depends(require_token)])
     def assign_bp(gang_id: str, bp_id: str):
         w, _ = WorldStore.require()
         factions.assign_blueprint(w, gang_id, bp_id)
         return {"ok": True}
 
-    @app.post("/admin/territory")
+    @app.post("/admin/territory", dependencies=[Depends(require_token)])
     def set_territory(body: TerritoryBody):
         w, _ = WorldStore.require()
         d = w.districts[body.district_id]
@@ -258,24 +268,44 @@ def create_app() -> FastAPI:
         return d.to_dict()
 
     # ---------------- économie (joueur) ----------------
-    @app.post("/market/buy")
+    @app.post("/market/buy", dependencies=[Depends(require_token)])
     def market_buy(def_id: str, qty: int = 1, buyer: str = cfg.PLAYER_ID):
         w, _ = WorldStore.require()
         total = w.market.buy(w, buyer, def_id, qty)
         return {"total": total, "budget": round(w.budget_of(buyer), 2)}
 
-    @app.post("/auctions")
+    @app.post("/auctions", dependencies=[Depends(require_token)])
     def auction_list(seller: str, kind: str, item_ids: list[str], start_price: float,
                      duration: float = 300.0):
         w, _ = WorldStore.require()
         a = economy.list_auction(w, seller, kind, item_ids, start_price, duration)
         return a.public_view()
 
-    @app.post("/auctions/{aid}/bid")
+    @app.post("/auctions/{aid}/bid", dependencies=[Depends(require_token)])
     def auction_bid(aid: str, bidder: str, amount: float):
         w, _ = WorldStore.require()
         economy.place_bid(w, aid, bidder, amount)
         return w.auctions[aid].public_view()
+
+    # ---------------- POI : exploitation par le joueur ----------------
+    @app.post("/poi/harvest", dependencies=[Depends(require_token)])
+    def poi_harvest(body: dict):
+        w, _ = WorldStore.require()
+        d = w.districts.get(str(body.get("district_id", "")))
+        if d is None:
+            raise HTTPException(404, "quartier inconnu")
+        try:
+            idx = int(body.get("poi_index", 0))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "poi_index invalide")
+        if idx < 0 or idx >= len(d.pois):
+            raise HTTPException(404, "POI introuvable")
+        if not any(m.owner == cfg.PLAYER_ID for m in w.mechas_in(d.id)):
+            raise HTTPException(400, "aucun méca du joueur dans ce quartier")
+        result = poi_mod.harvest(w, d, d.pois[idx], cfg.PLAYER_ID)
+        if result is None:
+            raise HTTPException(400, "POI épuisé")
+        return result
 
     # ---------------- missions (joueur) ----------------
     @app.get("/missions")
@@ -283,7 +313,7 @@ def create_app() -> FastAPI:
         w, _ = WorldStore.require()
         return [m.to_dict() for m in w.missions.values() if m.status == status]
 
-    @app.post("/missions/{mission_id}/accept")
+    @app.post("/missions/{mission_id}/accept", dependencies=[Depends(require_token)])
     def accept_mission_ep(mission_id: str, who: str = cfg.PLAYER_ID):
         w, _ = WorldStore.require()
         try:

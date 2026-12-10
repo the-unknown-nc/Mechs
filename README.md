@@ -33,6 +33,10 @@ phase graphique.**
 | Phase G : duplication de mondes, reset contrôlé (config validée), simulation de test sur copie | ✅ testé |
 | Phase G : prévisualisation (territoires colorés, zones disputées) | ✅ testé |
 | Missions joueur (chasse, récupération, exploration) + réputation | ✅ testé |
+| Renforts : les quartiers menacés appellent la base, qui envoie des mécas | ✅ testé |
+| Points de récupération exploités : stocks suivis, épuisement, reconstitution | ✅ testé |
+| Authentification API par token (MECHS_ADMIN_TOKEN) | ✅ testé |
+| Test de charge : 200 mécas / 10 gangs / 60 quartiers — 0,4 ms/tick, 34 Mo RSS | ✅ mesuré |
 
 ## Installation
 
@@ -58,6 +62,15 @@ Le client graphique (à venir, après votre autorisation) se connectera via :
 - `GET  /world/state` — état du monde
 - `GET  /world/map` — carte complète (quartiers, routes, ressources)
 - `WS   /ws` — flux d'état temps réel
+
+**Authentification** : définissez `MECHS_ADMIN_TOKEN` pour protéger toutes les
+actions d'administration et d'écriture (en-tête `X-Admin-Token: <token>`) —
+indispensable avant d'ouvrir le port. Les lectures d'état restent ouvertes
+pour le client.
+
+```bash
+MECHS_AUTOTICK=1 MECHS_ADMIN_TOKEN="votre-secret" uvicorn mechs.server:app --host 0.0.0.0 --port 8000
+```
 
 ## Administration du monde
 
@@ -120,18 +133,18 @@ Documentation technique complète : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
 ```bash
 python -m pytest tests/ -q
-# 78 tests, ~1 s : reproductibilité des seeds, combat, missiles, épaves, économie,
-# conquêtes, missions, administration, persistance, cohérence LOD, API.
+# 87 tests, ~2 s : reproductibilité des seeds, combat, missiles, épaves, économie,
+# conquêtes, missions, administration, POI, renforts, auth, persistance, cohérence LOD, API.
 ```
 
 ## Décisions techniques importantes
 
 - **Python + FastAPI + WebSocket** : conforme à votre architecture proposée.
-- **Snapshots JSON atomiques** plutôt que PostgreSQL en phase A : la persistance
-  passe par des `to_dict()/from_dict()` sur chaque entité et une écriture
-  atomique (fichier temporaire + renommage). Un adaptateur PostgreSQL se
-  branchera sur ces mêmes méthodes sans toucher au moteur — voir
-  `docs/ARCHITECTURE.md` §Persistance.
+- **Pas de PostgreSQL** : assumé. L'état du monde tient en quelques Mo de JSON ;
+  les snapshots atomiques sont fiables, lisibles, copiables, et ne consomment
+  rien en permanence — sur un serveur 4 Go, c'est le bon choix. Mesuré : 200
+  mécas / 10 gangs / 60 quartiers = 0,4 ms/tick et 34 Mo RSS
+  (`benchmarks/load_test.py`).
 - **RNG dérivé de la seed** : chaque tirage aléatoire du moteur dérive de
   `(seed, tick, purpose)` — un monde rejoué depuis la même seed et le même
   état produit les mêmes décisions, et aucun combat abstrait n'est re-tiré.
