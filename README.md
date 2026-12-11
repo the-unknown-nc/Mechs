@@ -1,176 +1,107 @@
-# Mechs
+# Mechs Sandbox — Moteur serveur 2D
 
-Moteur de simulation et backend pour un **jeu de méchas 2D en monde ouvert persistant**.
-Le monde vit en permanence sur le serveur : les gangs IA se combattent, conquièrent des
-quartiers, récupèrent des épaves, construisent des méchas et font évoluer l'économie,
-même quand personne n'est connecté.
+Moteur serveur d'un immense jeu **sandbox 2D en monde ouvert persistant** : le joueur
+explore librement une gigantesque ville et ses environs, construit ses méchas
+pièce par pièce, les teste et répare ses composants. **Le joueur est totalement
+indépendant** : tout est fait par lui, dans le monde, sans aucune intervention
+d'agents autonomes.
 
-**Phase actuelle : moteur + backend + première version du client 2D.**
+## Règles absolues (non négociables)
 
-## Client 2D (première version)
+Ce projet n'inclura **jamais** :
 
-Client indépendant (`client/`, pygame-ce) qui affiche l'état du serveur :
+- de bots, d'IA autonomes, de personnages ou de méchas contrôlés par ordinateur ;
+- de gangs, de factions ou de territoires contrôlés par une IA ;
+- de marché, d'enchères, d'argent, de prix, d'achat ou de vente — aucun système
+  économique sous quelque nom que ce soit ;
+- de graphismes avant la fin des phases techniques (accord explicite requis).
 
-- Vue de dessus, caméra libre : zoom du bloc de composant à la carte entière
-  (ancré sur la souris), pan, suivi d'un méca (`F`), sélection au clic
-- Méchas rendus **bloc par bloc** (couleur par catégorie, assombris selon
-  l'état des composants), épaves, missiles en vol, territoires colorés,
-  routes, POI, noms des quartiers
-- **Éditeur de méchas** (`E`) : grille, palette du catalogue, achat de pièces
-  (`B`), construction (`ENTREE`) — les pièces physiques de l'inventaire sont
-  consommées côté serveur
-- HUD : temps monde, zoom, PV/état de la sélection
+Les zones commerciales de la carte sont de simples **décor** : aucun vendeur,
+aucun commerce fonctionnel.
 
-Détails d'installation et de déploiement : [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+## État du projet — Phase A terminée
+
+| Phase | Contenu | État |
+|---|---|---|
+| **A** | Architecture, backend, base de données, API, sauvegardes, chunks | ✅ Terminée et testée |
+| B | Génération complète du monde (quartiers, routes, bâtiments, usines…) | 🔜 À venir |
+| C | Construction des méchas (grille, catalogue, connexions) | 🔜 À venir |
+| D | Physique des méchas (poids, centre de gravité, moteurs, collisions) | 🔜 À venir |
+| E | Destruction, réparation, épaves, récupération | 🔜 À venir |
+| F | Armes, projectiles, radars, capteurs, énergie | 🔜 À venir |
+| G | Éditeur administrateur du monde, zones de test, paramètres sandbox | 🔜 À venir |
+| H | Tests de bout en bout et stabilisation | 🔜 À venir |
+
+Les graphismes ne commenceront qu'après validation explicite.
+
+## Ce que la Phase A fait déjà
+
+- **Monde immense reproductible** : terrain généré à la demande depuis une seed
+  (bruit fractal déterministe — eau, sable, plaines, rochers, montagnes).
+- **Quartiers en polygones irréguliers** : découpe BSP déterministe, noms et
+  types générés (résidentiel, industriel, commercial décoratif, militaire
+  abandonné, friche, zone de récupération).
+- **Système de chunks** : chargement à la demande, cache LRU borné (serveur
+  4 Go), flush des chunks modifiés, statistiques mémoire.
+- **Persistance** : chunks modifiés, journal des modifications, quartiers,
+  mondes — tout est en base ; rien n'est réinitialisé au redémarrage.
+- **Sauvegardes** : snapshots JSON complets, liste et restauration à la demande,
+  autosave périodique côté serveur.
+- **API HTTP** : mondes, chunks (lecture/édition de tiles), quartiers,
+  modifications, snapshots, paramètres sandbox administrateur.
+- **WebSocket** : socle de communication pour le futur client 2D.
+- **Journalisation** rotative, **gestion d'erreurs** normalisée, **26 tests
+  automatisés**.
+
+## Démarrage rapide (développement)
+
+### Sur votre ordinateur (Kali, Debian, Ubuntu) — une commande
 
 ```bash
-pip install -e ".[client]"
-python -m client.app --server http://IP_SERVEUR:8000 --token "ton-token"
+./start.sh
 ```
 
-## Ce qui est implémenté
+Au premier lancement, le script crée l'environnement virtuel et installe les
+dépendances automatiquement, puis démarre le serveur :
 
-| Domaine | État |
-|---|---|
-| Catalogue de composants extensible (30+ composants, 9 catégories) | ✅ testé |
-| Méchas construits bloc par bloc (grille, chevauchements, énergie, masse) | ✅ testé |
-| Plans vs pièces physiques (une pièce = un seul méca, état réel conservé) | ✅ testé |
-| États de composants (intact → détruit) avec efficacité dégradée | ✅ testé |
-| Génération de carte seedée, quartiers polygonaux (Voronoi), routes, connexité | ✅ testé |
-| Combat détaillé : détection, déplacement, tirs, dégâts par composant, neutralisation | ✅ testé |
-| Missiles guidés pas-à-pas + interception anti-missiles (canons AA) | ✅ testé |
-| Combat abstrait (zones éloignées), résultat définitif jamais re-tiré | ✅ testé |
-| Épaves : TTL exact de 60 s, état exact des pièces, capacité de transport | ✅ testé |
-| Récupération jamais prioritaire sur le combat | ✅ testé |
-| Gangs IA : 9 traits combinables, revenus, réparations, construction, conquêtes, mémoire | ✅ testé |
-| Économie : marché dynamique (offre/demande), budgets, enchères anonymes | ✅ testé |
-| Bot Workshop : plans validés/testés obligatoires pour les factions | ✅ testé |
-| Persistance : snapshots JSON atomiques, reprise exacte après redémarrage | ✅ testé |
-| LOD : simulation détaillée près du joueur, abstraite ailleurs, états préservés | ✅ testé |
-| API d'administration + WebSocket client | ✅ testé |
-| Phase G : regénération sélective (terrain, POI, ressources, quartiers, gangs, territoires, bases) | ✅ testé |
-| Phase G : duplication de mondes, reset contrôlé (config validée), simulation de test sur copie | ✅ testé |
-| Phase G : prévisualisation (territoires colorés, zones disputées) | ✅ testé |
-| Missions joueur (chasse, récupération, exploration) + réputation | ✅ testé |
-| Renforts : les quartiers menacés appellent la base, qui envoie des mécas | ✅ testé |
-| Points de récupération exploités : stocks suivis, épuisement, reconstitution | ✅ testé |
-| Authentification API par token (MECHS_ADMIN_TOKEN) | ✅ testé |
-| Test de charge : 200 mécas / 10 gangs / 60 quartiers — 0,4 ms/tick, 34 Mo RSS | ✅ mesuré |
+- API : <http://127.0.0.1:8000>
+- Interface de test interactive (Swagger) : <http://127.0.0.1:8000/docs>
 
-## Installation
+Aucune configuration ni installation de base de données n'est nécessaire :
+le serveur utilise SQLite dans `./data/mechs.db`. Pour personnaliser (port,
+seed, gravité…), copiez `.env.example` vers `.env` et éditez-le.
+Les lancements suivants sont immédiats. Arrêt : `Ctrl+C` (ou `./stop.sh`
+si lancé en arrière-plan).
+
+### En environnement de développement
 
 ```bash
-# Debian 12 (serveur 4 Go RAM, sans interface graphique)
-sudo apt install python3 python3-venv python3-pip git
-git clone <ce dépôt> && cd Mechs
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
+pytest                            # tests
 ```
 
-## Démarrer le serveur
+La base par défaut est SQLite (`./data/mechs.db`) pour le développement.
+Pour la production Debian 12 + PostgreSQL, voir `docs/INSTALL.md`.
+
+## Exemples d'API
 
 ```bash
-# Monde vivant en continu (tourne même sans client connecté)
-MECHS_AUTOTICK=1 uvicorn mechs.server:app --host 0.0.0.0 --port 8000
-
-# Ouvrir le port pour le client (à adapter à votre pare-feu)
-sudo ufw allow 8000/tcp
+curl -X POST localhost:8000/worlds -H 'Content-Type: application/json' \
+     -d '{"name": "Mon monde", "seed": "ma-seed"}'
+curl localhost:8000/worlds/<id>/chunks/0/0
+curl -X PUT localhost:8000/worlds/<id>/chunks/0/0/tiles \
+     -H 'Content-Type: application/json' -d '{"tiles": [[3, 4, 4]]}'
+curl localhost:8000/worlds/<id>/districts
+curl -X POST localhost:8000/worlds/<id>/snapshots -d '{"label": "etat-1"}'
 ```
 
-Le client graphique (à venir, après votre autorisation) se connectera via :
-- `GET  /world/state` — état du monde
-- `GET  /world/map` — carte complète (quartiers, routes, ressources)
-- `WS   /ws` — flux d'état temps réel
+Documentation complète : `docs/ARCHITECTURE.md`, `docs/INSTALL.md`,
+`docs/API.md`, `docs/ROADMAP.md`.
 
-**Authentification** : définissez `MECHS_ADMIN_TOKEN` pour protéger toutes les
-actions d'administration et d'écriture (en-tête `X-Admin-Token: <token>`) —
-indispensable avant d'ouvrir le port. Les lectures d'état restent ouvertes
-pour le client.
+## Contraintes serveur
 
-```bash
-MECHS_AUTOTICK=1 MECHS_ADMIN_TOKEN="votre-secret" uvicorn mechs.server:app --host 0.0.0.0 --port 8000
-```
-
-## Administration du monde
-
-```bash
-# Créer un monde (seed reproductible)
-curl -X POST localhost:8000/admin/world -H 'Content-Type: application/json' \
-     -d '{"seed": 42, "n_districts": 24}'
-
-# Définir un plan de méca (Bot Workshop)
-curl -X POST localhost:8000/admin/blueprints -H 'Content-Type: application/json' \
-     -d '{"id": "bp-1", "name": "Sentinelle", "layout": [{"def_id": "autocannon", "x": 0, "y": 0}, ...],
-          "tested": true, "validated": true}'
-
-# Créer un gang avec plusieurs traits combinables
-curl -X POST localhost:8000/admin/gangs -H 'Content-Type: application/json' \
-     -d '{"name": "Forgerons", "traits": ["aggressive", "organised"], "budget": 20000}'
-
-# Affecter un plan validé à un gang
-curl -X POST localhost:8000/admin/gangs/<gang_id>/blueprint/bp-1
-
-# Attribuer un quartier
-curl -X POST localhost:8000/admin/territory -H 'Content-Type: application/json' \
-     -d '{"district_id": "d000", "owner": "<gang_id>"}'
-
-# Avancer la simulation manuellement (sans MECHS_AUTOTICK)
-curl -X POST localhost:8000/admin/tick -H 'Content-Type: application/json' -d '{"count": 120}'
-
-# Sauvegarder / charger / pause / reprise
-curl -X POST localhost:8000/admin/world/save   -d '{"path": "data/world.json"}' -H 'Content-Type: application/json'
-curl -X POST localhost:8000/admin/world/load   -d '{"path": "data/world.json"}' -H 'Content-Type: application/json'
-curl -X POST localhost:8000/admin/world/pause
-curl -X POST localhost:8000/admin/world/resume
-
-# Regénérer uniquement un aspect (terrain | resources | pois | districts | gangs | territories | bases)
-curl -X POST localhost:8000/admin/world/regenerate -H 'Content-Type: application/json' \
-     -d '{"what": "gangs", "seed": 7}'
-
-# Valider la configuration, puis réinitialiser dessus plus tard
-curl -X POST localhost:8000/admin/world/commit-config
-curl -X POST localhost:8000/admin/world/reset
-
-# Dupliquer le monde et basculer dessus
-curl -X POST localhost:8000/admin/world/duplicate -H 'Content-Type: application/json' -d '{"world_id": "world-2"}'
-curl -X POST localhost:8000/admin/world/switch    -H 'Content-Type: application/json' -d '{"world_id": "world-2"}'
-
-# Simuler 2 jours sur une copie (le vrai monde n'est pas modifié)
-curl -X POST localhost:8000/admin/simulate-test -H 'Content-Type: application/json' -d '{"days": 2}'
-
-# Prévisualisation (territoires colorés, zones disputées)
-curl localhost:8000/admin/preview
-
-# Missions joueur
-curl localhost:8000/missions
-curl -X POST localhost:8000/missions/<id>/accept
-```
-
-Documentation technique complète : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-
-## Tests
-
-```bash
-python -m pytest tests/ -q
-# 107 tests, ~2 s : reproductibilité des seeds, combat, missiles, épaves, économie,
-# conquêtes, missions, administration, POI, renforts, auth, persistance, cohérence
-# LOD, API, client (caméra, éditeur, polling, rendu headless).
-```
-
-## Décisions techniques importantes
-
-- **Python + FastAPI + WebSocket** : conforme à votre architecture proposée.
-- **Pas de PostgreSQL** : assumé. L'état du monde tient en quelques Mo de JSON ;
-  les snapshots atomiques sont fiables, lisibles, copiables, et ne consomment
-  rien en permanence — sur un serveur 4 Go, c'est le bon choix. Mesuré : 200
-  mécas / 10 gangs / 60 quartiers = 0,4 ms/tick et 34 Mo RSS
-  (`benchmarks/load_test.py`).
-- **RNG dérivé de la seed** : chaque tirage aléatoire du moteur dérive de
-  `(seed, tick, purpose)` — un monde rejoué depuis la même seed et le même
-  état produit les mêmes décisions, et aucun combat abstrait n'est re-tiré.
-
-## Prochaine étape (bloquée sur votre autorisation)
-
-Le client graphique 2D (sprites, caméra/zoom, éditeur de méchas, rendu des
-combats) **ne sera pas commencé sans votre accord explicite**, conformément
-aux règles du cahier des charges.
+Cible : Debian 12, 4 Go de RAM, sans interface graphique. Le moteur limite la
+mémoire via le cache LRU de chunks, ne simule que les chunks actifs et écrit
+des sauvegardes périodiques. La surveillance (stats mémoire, journaux) est
+exposée par l'API (`/worlds/{id}/stats`).

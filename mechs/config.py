@@ -1,62 +1,52 @@
-"""Constantes de configuration du moteur.
+"""Configuration centralisée du serveur.
 
-Toutes les valeurs critiques du moteur sont centralisées ici afin de rester
-paramétrables sans toucher à la logique.
+Toutes les valeurs sont surchargées par des variables d'environnement avec le
+préfixe ``MECHS_`` (ex. ``MECHS_DATABASE_URL``) ou par un fichier ``.env``.
 """
 
-# Épaves
-WRECK_TTL = 60.0  # secondes de simulation avant disparition définitive
+from functools import lru_cache
 
-# Simulation
-DETAILED_RADIUS = 800.0     # rayon (unités monde) de simulation détaillée autour du joueur
-FAR_MOVE_INTERVAL = 30      # ticks entre deux pas de déplacement lointain
-FAR_ENCOUNTER_INTERVAL = 120  # ticks entre deux vérifications de rencontres abstraites
-GANG_AI_INTERVAL = 60       # ticks entre deux décisions de gang
-MARKET_DRIFT_INTERVAL = 60  # ticks entre deux évolutions du marché
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
-# Grille de construction par défaut
-GRID_W = 12
-GRID_H = 12
 
-# Combat
-DESTROYED_HP_FRACTION = 0.15  # fraction de PV totale sous laquelle un méca est détruit
-DETAILED_MAX_TICKS = 600      # durée max d'une bataille détaillée (ticks de 1 s)
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="MECHS_", env_file=".env", extra="ignore")
 
-# Économie
-AUCTION_FEE = 0.05       # commission prélevée au vendeur
-MARKET_INDEX_MAX = 2.0
-MARKET_INDEX_MIN = 0.5
-MARKET_DRIFT = 0.01      # évolution par transaction
-MARKET_DECAY = 0.02      # retour vers l'indice 1.0 par tick marché
+    # Base de données (PostgreSQL en production, SQLite pour le développement/tests)
+    database_url: str = "sqlite+aiosqlite:///./data/mechs.db"
 
-# Joueurs / gangs
-PLAYER_ID = "player"
-PLAYER_START_BUDGET = 5000.0
-GANG_BASE_INCOME = 50.0
-GANG_SCRAP_INCOME = 2.0  # crédits par unité de ferraille par tick gang
-REPAIR_COST_PER_HP = 0.5
+    # Répetoires d'exécution
+    data_dir: str = "./data"
+    backup_dir: str = "./backups"
+    log_dir: str = "./logs"
+    log_level: str = "INFO"
 
-# Événements
-MAX_EVENTS = 500
+    # Monde
+    world_seed: str = "mechs-default-seed"
+    world_size_chunks: int = 256
+    chunk_size: int = 64
 
-# Missiles guidés (trajectoire pas-à-pas en combat détaillé)
-MISSILE_SPEED = 160.0
-MISSILE_INTERCEPT_FACTOR = 0.5  # chance d'interception par tick pour un canon AA
+    # Optimisation mémoire (serveur 4 Go de RAM)
+    max_cached_chunks: int = 256
 
-# Missions
-MISSION_MAX_OPEN = 5
-MISSION_BASE_REWARD = 200.0
-MISSION_DANGER_REWARD = 600.0
-MISSION_HUNT_BONUS = 300.0
+    # Sauvegardes périodiques
+    autosave_seconds: int = 30
 
-# Points de récupération (POI)
-POI_REGEN_INTERVAL = 600   # ticks entre deux reconstitutions des stocks
-POI_REGEN_SCRAP = 3        # ferraille reconstituée par cycle
-POI_REGEN_COMPONENTS = 1   # composants reconstitués par cycle
-POI_HARVEST_SCRAP = 10     # ferraille max prélevée par exploitation
-POI_HARVEST_COMPONENTS = 1 # composants max prélevés par exploitation
-SCRAP_CREDIT_VALUE = 3.0   # crédits par unité de ferraille
+    # Paramètres sandbox administrateur (valeurs par défaut du simulateur)
+    gravity: float = 9.81
+    damage_multiplier: float = 1.0
+    material_resistance_multiplier: float = 1.0
+    resource_abundance: float = 1.0
 
-# Renforts
-REINFORCE_MAX_DEFAULT = 2  # mécas envoyés par décision de renfort
-REINFORCE_MAX_DEFENSIVE = 3
+    # API (127.0.0.1 = accès local uniquement ; 0.0.0.0 sur le serveur dédié)
+    api_host: str = "127.0.0.1"
+    api_port: int = 8000
+
+    @property
+    def world_size_tiles(self) -> int:
+        return self.world_size_chunks * self.chunk_size
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
